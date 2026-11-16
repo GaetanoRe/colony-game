@@ -15,8 +15,8 @@ use engine::input::*;
 // Window Constants
 const WIN_HEIGHT:i32 = 720;
 const WIN_WIDTH:i32 = 1280;
-const MAP_WIDTH:usize = 300;
-const MAP_HEIGHT:usize = 300;
+const MAP_WIDTH:usize = 1000;
+const MAP_HEIGHT:usize = 1000;
 const FPS:u32 = 60;
 
 
@@ -56,10 +56,20 @@ fn main() {
         let frame_input = input_map.poll(&rl); // Poll for imputs
         game_camera.update(&frame_input, delta, bounds); // Update the camera logically
 
+        
+
         // Begin drawing
         let mut d = rl.begin_drawing(&thread);
         d.clear_background(Color::WHITE);
-        d.draw_text("Hello from raylib-rs!!!", 12, 12, 20, Color::BLACK);
+        let screen_size = (WIN_WIDTH as f32, WIN_HEIGHT as f32);
+        let camera = renderer.init_cam(&game_camera, screen_size);
+        {
+            let mut world = d.begin_mode2D(camera);
+            renderer.draw(&mut world, &map, &registry, &game_camera, screen_size);
+        }
+        
+        d.draw_fps(10, 10);
+
     }
 }
 

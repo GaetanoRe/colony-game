@@ -1,4 +1,3 @@
-pub mod rects;
 pub mod renderer;
 pub mod camera;
 

@@ -1,5 +1,5 @@
 use super::{tile::*, sheets::*};
-use std::{collections::HashMap, path::PathBuf};
+use std::{collections::HashMap};
 
 pub struct ObjectDef{
     pub name : & 'static str,
