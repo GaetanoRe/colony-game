@@ -91,101 +91,171 @@ Not allowed: code blocks of Rust, pseudo-code that is really just Rust with the 
 
 ## 2. Project Overview
 
-**colony-game** is a tile-based colony simulation written in Rust (edition 2024), drawn with **raylib**. The world is a grid of tiles generated from noise.
+**colony-game** is a tile-based colony simulation written in Rust (edition 2024), drawn with **raylib**. The world is a 1000 × 1000 grid of tiles generated from noise. The player moves a camera around it with the keyboard and zooms with the mouse wheel.
 
 ### 2.1 Dependencies
 
 | Crate | Version | What it is used for |
 |---|---|---|
-| `raylib` | 6.0.0 | Opens the window, draws to the screen, loads textures. |
+| `raylib` | 6.0.0 | Opens the window, reads input, loads textures, draws to the screen. |
 | `noise` | 0.9.0 | OpenSimplex noise for generating terrain and placing objects. |
-| `rand` | 0.10.3 | Random numbers (imported, not yet used). |
+| `rand` | 0.10.3 | Picks the random world seed in `main.rs`. |
+| `bevy_ecs` | 0.20.1 | Entity-Component-System library (ECS: a way of storing game things as plain data and running "systems" over them). Listed in `Cargo.toml` but not used anywhere yet. |
 
 ### 2.2 File map
 
 ```
 colony-game/
-├── Cargo.toml              project manifest and dependencies
-├── res/                    art assets (sprite sheets)
-│   ├── terrain/terrain_tiles24.png
-│   └── objects/trees/{summer,autumn}_pine_tree_tiles.png
+├── Cargo.toml                  project manifest and dependencies
+├── res/                        art assets (sprite sheets)
+│   ├── terrain/terrain_tiles24.png              256×256, 32-pixel cells
+│   └── objects/trees/{summer,autumn}_pine_tree_tiles.png   352×256, 16-pixel cells
 └── src/
-    ├── main.rs             entry point: creates the map and the window, runs the frame loop
-    ├── render.rs           render module root: tile SIZE constant, res_dir()
-    │   ├── rects.rs        Rect: converts sheet grid positions into pixel rectangles
-    │   └── renderer.rs     (empty, intended for drawing code)
-    └── sys.rs              systems module root: res_dir()
-        ├── tile.rs         WHO/WHAT  – Terrain and Object enums, Tile struct
-        ├── map.rs          WHERE     – Map grid, generate() and populate()
-        ├── regist.rs       WHY/HOW   – Registry: names, walkability, sprite coordinates
-        └── colonist.rs     (empty, intended for colonists)
+    ├── main.rs                 entry point: builds everything, runs the frame loop
+    │
+    ├── engine.rs               ENGINE module root
+    │   └── input.rs            Action, FrameInput, Input: key bindings and per-frame polling
+    │
+    ├── sys.rs                  SYSTEMS module root: res_dir()
+    │   ├── tile.rs             WHAT   – Terrain and Object enums, Tile struct
+    │   ├── map.rs              WHERE  – Map grid, generate() and populate()
+    │   ├── sheets.rs           SheetType, SheetCoords, SheetDef, SheetTable: where sprites live
+    │   └── regist.rs           HOW    – Registry: names, walkability, sprite for each Terrain/Object
+    │
+    ├── render.rs               RENDER module root: SIZE (tile size in pixels, 32)
+    │   ├── camera.rs           GameCam: position, zoom, movement, screen_to_world()
+    │   └── renderer.rs         Renderer: owns textures, turns Map + Registry into draw calls
+    │
+    └── world/
+        └── colonist.rs         empty, and not declared as a module (the compiler ignores it)
 ```
 
 ### 2.3 How the pieces relate
 
 ```mermaid
-flowchart LR
-    main[main.rs] --> Map
-    main --> raylib[raylib window loop]
+flowchart TD
+    main[main.rs]
+
+    subgraph engine
+        Input[input.rs<br/>Input] -->|poll| FrameInput[FrameInput]
+    end
+
     subgraph sys
-        Tile[tile.rs<br/>Terrain, Object, Tile]
-        Map[map.rs<br/>Map grid] --> Tile
+        Map[map.rs<br/>Map] --> Tile[tile.rs<br/>Tile / Terrain / Object]
         Registry[regist.rs<br/>Registry] --> Tile
-        Registry --> Sheets[(res/ sprite sheets)]
+        Registry --> SheetTable[sheets.rs<br/>SheetTable / SheetCoords]
+        SheetTable --> res_dir[sys.rs<br/>res_dir]
     end
+
     subgraph render
-        Rect[rects.rs<br/>Rect] --> SIZE[render.rs<br/>SIZE]
-        Renderer[renderer.rs<br/>empty]
+        GameCam[camera.rs<br/>GameCam]
+        Renderer[renderer.rs<br/>Renderer]
+        SIZE[render.rs<br/>SIZE]
     end
-    Renderer -. planned .-> Map
-    Renderer -. planned .-> Registry
-    Renderer -. planned .-> Rect
+
+    subgraph world
+        Colonist[colonist.rs<br/>not declared]
+    end
+
+    main --> Input
+    main --> Map
+    main --> Registry
+    main --> GameCam
+    main --> Renderer
+    FrameInput -->|update| GameCam
+    Renderer -->|reads| Map
+    Renderer -->|reads| Registry
+    Renderer -->|reads| GameCam
+    Renderer --> SIZE
+    res_dir --> Sheets[(res/ PNG sheets)]
+    Renderer -->|loads textures| Sheets
 ```
 
 ### 2.4 Core data
 
-| Type | Kind | Holds |
-|---|---|---|
-| `Terrain` | enum | `Grass`, `Dirt`, `Water` |
-| `Object` | enum | `Empty`, `Tree`, `Forest`, `Clump`, `Wall` |
-| `Tile` | struct | one `Terrain` and one `Object`; defaults to Grass + Empty |
-| `Map` | struct | width, height, and a flat list of tiles stored row by row |
-| `Registry` | struct | lookup tables from each `Terrain`/`Object` to its name, walkability, and sprite location |
-| `SheetCoords` | struct | where a sprite sits on a sprite sheet (column, row, width, height, which sheet) |
-| `Rect` / `RectType` | struct / enum | a sheet position that can be turned into a raylib rectangle; terrain cells are `SIZE` pixels, object cells are half that |
+| Type | File | Kind | Holds |
+|---|---|---|---|
+| `Terrain` | `sys/tile.rs` | enum | `Grass`, `Dirt`, `Water` |
+| `Object` | `sys/tile.rs` | enum | `Empty`, `Tree`, `Forest`, `Clump`, `Wall` |
+| `Tile` | `sys/tile.rs` | struct | one `Terrain` and one `Object`; defaults to Grass + Empty |
+| `Map` | `sys/map.rs` | struct | width, height, and a flat list of tiles stored row by row |
+| `SheetType` | `sys/sheets.rs` | enum | which sprite sheet: `Terrain` or `Trees` |
+| `SheetCoords` | `sys/sheets.rs` | struct | where a sprite sits on a sheet: column, row, width, height (in cells), and which sheet |
+| `SheetDef` / `SheetTable` | `sys/sheets.rs` | struct | each sheet's file path and cell size in pixels |
+| `TerrainDef` / `ObjectDef` | `sys/regist.rs` | struct | name, walkability, and sprite for one terrain or object kind (objects may have no sprite) |
+| `Registry` | `sys/regist.rs` | struct | lookup tables from `Terrain`/`Object` to their definitions, plus the `SheetTable` |
+| `Action` | `engine/input.rs` | enum | the four camera-move actions |
+| `Input` | `engine/input.rs` | struct | which keys are bound to each `Action` |
+| `FrameInput` | `engine/input.rs` | struct | one frame's input: move direction, zoom factor, and an optional click position |
+| `GameCam` | `render/camera.rs` | struct | camera target, zoom, speed, and zoom limits |
+| `Renderer` | `render/renderer.rs` | struct | one loaded texture per sheet, tile size, and how many extra rows of objects to draw |
 
-### 2.5 World generation flow
+### 2.5 Program flow
 
 ```mermaid
 flowchart TD
-    A[Map::new<br/>all tiles Grass + Empty] --> B[generate: noise per tile]
-    B --> C{noise value}
-    C -- below water cutoff --> W[Water]
-    C -- dirt band --> D[Dirt]
-    C -- otherwise --> G[Grass]
-    W & D & G --> P[populate: second noise pass]
-    P --> Q{high noise AND Grass?}
-    Q -- yes --> O[place object]
-    Q -- no --> E[set Empty]
+    subgraph Startup
+        R[Registry::new<br/>SheetTable::with_defaults] --> M[Map::new]
+        M --> G[generate<br/>noise to Water / Dirt / Grass]
+        G --> P[populate Tree<br/>noise to Trees on Grass]
+        P --> W[open raylib window]
+        W --> RN[Renderer::new<br/>load a texture per sheet]
+        RN --> IC[Input::new, GameCam::new<br/>camera at map centre]
+    end
+
+    subgraph Frame["Each frame"]
+        F1[Input::poll<br/>FrameInput] --> F2[GameCam::update<br/>move, zoom, clamp]
+        F2 --> F3[Renderer::init_cam<br/>raylib Camera2D]
+        F3 --> F4[Renderer::draw<br/>1. visible tile range<br/>2. terrain layer<br/>3. object layer + 3 rows]
+        F4 --> F5[draw_fps]
+    end
+
+    IC --> F1
+    F5 -->|until window closes| F1
 ```
+
+### 2.6 World generation thresholds
+
+| Noise value (from `generate`) | Terrain |
+|---|---|
+| below -0.2 | `Water` |
+| -0.2 up to -0.1 | `Dirt` |
+| -0.1 and above | `Grass` |
+
+`populate` places the chosen object where its own noise value is above 0.3 **and** the tile is `Grass`.
 
 ---
 
 ## 3. Current State and Known Issues
 
-Observed in the code as of the initial commit. These are for the Guide to explain and the Hands to fix; the Guide should update this table as items are resolved.
+Last checked against the code with the `engine`, `camera` and `renderer` modules in place. The Guide should move items to 3.2 as they are fixed and add new ones as they are found.
+
+### 3.1 Open issues
 
 | # | Where | Issue (plain English) | Effect |
 |---|---|---|---|
-| 1 | `sys/map.rs`, `generate` | The dirt threshold is lower than the water threshold, so it can never be reached. | No dirt ever appears. |
-| 2 | `sys/map.rs`, `populate` | Tiles that fail the placement test are reset to Empty, wiping any object placed by an earlier call. | Calling `populate` twice for different objects keeps only the last kind. |
-| 3 | `sys/regist.rs` | Registry has entries only for `Empty` and `Tree`, but `Object` also has `Forest`, `Clump`, `Wall`. | Looking up those three will panic at runtime. |
-| 4 | `render/rects.rs`, `Rect::new` | The constructor takes `self`, so you need an existing `Rect` to make a new one. | Cannot actually create a first `Rect`. |
-| 5 | `sys.rs` and `render.rs` | `res_dir` is written twice, identically. | Duplicate code to keep in sync. |
-| 6 | `sys.rs` | `colonist.rs` exists but is not declared as a module. | The compiler ignores the file. |
-| 7 | `render.rs` vs `res/terrain` | `SIZE` is 32 but the terrain sheet name suggests 24-pixel tiles. | Sprites may be cut from the wrong places. Verify against the image. |
-| 8 | `main.rs` | The map is created but never generated or drawn; window title is still "Hello Raylib"; several imports are unused. | The game shows only placeholder text. |
-| 9 | `sys/regist.rs` | `Registry::new` builds paths for the sheets but never loads textures; `SheetCoords` fields are private. | Nothing outside the module can read sprite positions yet. |
+| 2 | `sys/map.rs`, `populate` | Tiles that fail the placement test are reset to `Empty`, wiping any object placed by an earlier call. | Calling `populate` twice for different objects keeps only the last kind. |
+| 3 | `sys/regist.rs` | Registry has entries only for `Empty` and `Tree`, but `Object` also has `Forest`, `Clump` and `Wall`. `Registry::object` looks them up by indexing, which panics (crashes) on a missing key. | Placing any of those three on the map will crash the renderer. |
+| 6 | `world/colonist.rs` | The file exists, but there is no `world` module root and `main.rs` doesn't declare one. | The compiler ignores the file. |
+| 10 | `Cargo.toml` | `bevy_ecs` is a dependency but nothing uses it. | Longer build times for no benefit, until the ECS is adopted. |
+| 11 | `engine/input.rs`, `render/camera.rs`, `sys/regist.rs` | `FrameInput.click`, `Input::is_pressed`, `Input::rebind`, `GameCam::screen_to_world` (outside the renderer) and `Registry::is_walkable` are written but not yet used by the game. | Not a bug. These are ready for features like clicking tiles and pathfinding. |
+| 12 | `render/camera.rs`, `GameCam::update` | The comment says zoom is clamped between ×0.1 and ×4.0, but `min_zoom` is 0.25. | The comment is misleading. |
+| 13 | `res/terrain/terrain_tiles24.png` | The file name says 24, but the sheet is 256×256 with 32-pixel cells, which matches the `SheetTable` entry. | Only the name is misleading. Consider renaming the file. |
+
+### 3.2 Resolved
+
+| # | Was | How it was resolved |
+|---|---|---|
+| 1 | Dirt threshold could never be reached. | `generate` now checks Water below -0.2, then Dirt below -0.1. |
+| 4 | `Rect::new` took `self`. | `rects.rs` was removed; `SheetCoords` plus `Renderer::source_rect` replace it. |
+| 5 | `res_dir` was written twice. | It lives only in `sys.rs` now, used by `SheetTable::add_sheet`. |
+| 7 | `SIZE` 32 vs a "24" sheet. | Checked: the terrain sheet really uses 32-pixel cells. Cell size is now stored per sheet in `SheetDef`. The file name is still misleading (see #13). |
+| 8 | `main.rs` never generated or drew the map. | The map is generated and populated, drawn every frame through `Renderer`, and the window is titled "ColonyGame". |
+| 9 | Registry never loaded textures; `SheetCoords` fields were private. | `Renderer::new` loads one texture per sheet; `SheetCoords` fields are public. |
+
+### 3.3 Build note
+
+In the cloud container, `cargo check` fails while building `raylib-sys`, raylib's native C library. That is a missing system build tool in that environment, not a bug in this project. Builds on the Hands' own machine are the source of truth.
 
 ---
 
